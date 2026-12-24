@@ -126,3 +126,34 @@ describe('parseInstalledRevision', () => {
         expect(parseInstalledRevision('no marker here')).toBeNull();
     });
 });
+
+describe('values that mean something to the service manager', () => {
+    const line = (contents: string, start: string): string =>
+        contents.split(/\r?\n/).find((l) => l.startsWith(start)) ?? '';
+
+    it('reach a systemd service unchanged', () => {
+        const d = buildServiceDescriptor(
+            {
+                ...base,
+                hostScript: '/opt/100% "mine"/$HOME/host.js',
+                env: { PERCENT: '50%h', SLASH: 'a\\b c', QUOTE: "it's", BREAK: 'one\nExecStartPre=/bin/false' },
+            },
+            { platform: 'systemd', home: '/home/u' },
+        );
+        expect(line(d.unitContents, 'Environment=PERCENT')).toBe('Environment=PERCENT=50%%h');
+        expect(line(d.unitContents, 'Environment=SLASH')).toBe('Environment=SLASH="a\\\\b c"');
+        expect(line(d.unitContents, 'Environment=QUOTE')).toBe('Environment=QUOTE="it\'s"');
+        expect(line(d.unitContents, 'Environment=BREAK')).toBe('Environment=BREAK="one\\nExecStartPre=/bin/false"');
+        expect(line(d.unitContents, 'ExecStartPre')).toBe('');
+        expect(line(d.unitContents, 'ExecStart=')).toBe(
+            'ExecStart=/usr/bin/node "/opt/100%% \\"mine\\"/$$HOME/host.js"',
+        );
+    });
+
+    it('reach a Windows launcher unchanged, and a line break is refused', () => {
+        const windows = (env: Record<string, string>) =>
+            buildServiceDescriptor({ ...base, env }, { platform: 'windows-task', home: 'C:/Users/u' });
+        expect(line(windows({ PERCENT: '50%PATH%' }).unitContents, 'set "PERCENT')).toBe('set "PERCENT=50%%PATH%%"');
+        expect(() => windows({ BREAK: 'one\r\ndel important.txt' })).toThrow(/line break/);
+    });
+});

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import type { SettingsProvider } from './ports';
+import { privateTempDir } from './private-dir';
 
 /**
  * Shell detection + default-shell resolution for the terminal subsystem.
@@ -247,17 +247,6 @@ export interface CwdHook {
     args: string[];
 }
 
-/** Short, stable per-user dir under the OS temp root that holds generated
- *  prompt shims (zsh rc, fish conf, PowerShell profile). Per-user so two users
- *  on a shared box don't read each other's shims. Created lazily. */
-function hookDir(): string {
-    const seed = `${os.userInfo().username}|${os.hostname()}`;
-    const hash = crypto.createHash('sha1').update(seed).digest('hex').slice(0, 12);
-    const dir = path.join(os.tmpdir(), 'fancy-term-host', hash);
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-}
-
 /** Best-effort write; a failed shim just means the shell degrades to static cwd. */
 function writeShim(file: string, contents: string): boolean {
     try {
@@ -313,7 +302,8 @@ export function cwdHookSpawn(command: string, settings: SettingsProvider): CwdHo
 
     if (kind === 'zsh') {
         const orig = process.env.ZDOTDIR || os.homedir();
-        const dir = hookDir();
+        const dir = privateTempDir();
+        if (dir === null) return empty;
         // Overlay the FULL zsh login startup chain in order, each generated file
         // sourcing the user's real counterpart from `orig`. zsh seeks each file
         // in the CURRENT $ZDOTDIR (this generated dir) until our .zshrc restores
@@ -352,7 +342,8 @@ export function cwdHookSpawn(command: string, settings: SettingsProvider): CwdHo
     }
 
     if (kind === 'fish') {
-        const dir = hookDir();
+        const dir = privateTempDir();
+        if (dir === null) return empty;
         const confDir = path.join(dir, 'fish', 'vendor_conf.d');
         try {
             fs.mkdirSync(confDir, { recursive: true });
@@ -372,7 +363,8 @@ export function cwdHookSpawn(command: string, settings: SettingsProvider): CwdHo
     }
 
     if (kind === 'powershell') {
-        const dir = hookDir();
+        const dir = privateTempDir();
+        if (dir === null) return empty;
         const shim = path.join(dir, 'osc7-profile.ps1');
         // Wrap any existing prompt; emit file:///<forward-slashed path>. Use the
         // filesystem ProviderPath so non-filesystem locations don't poison it.
@@ -387,7 +379,7 @@ export function cwdHookSpawn(command: string, settings: SettingsProvider): CwdHo
                 `}\n`,
         );
         if (!ok) return empty;
-        return { env: {}, args: ['-NoExit', '-Command', `. '${shim}'`] };
+        return { env: {}, args: ['-NoExit', '-Command', `. '${shim.split("'").join("''")}'`] };
     }
 
     if (kind === 'cmd') {
