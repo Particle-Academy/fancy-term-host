@@ -199,7 +199,7 @@ function systemd(config: ResolvedServiceConfig, home: string): ServiceDescriptor
     const unitPath = path.posix.join(home, '.config', 'systemd', 'user', unit);
     const env = serviceEnv(config);
     const envLines = Object.entries(env)
-        .map(([k, v]) => `Environment=${k}=${systemdEnvValue(v)}`)
+        .map(([k, v]) => `Environment=${k}=${systemdValue(v)}`)
         .join('\n');
 
     const contents = `# ${REVISION_MARKER}: ${config.revision}
@@ -209,7 +209,7 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart=${quoteForExec(config.runtime.nodePath)} ${quoteForExec(config.hostScript)}
+ExecStart=${systemdValue(config.runtime.nodePath)} ${systemdArgument(config.hostScript)}
 ${envLines}
 Restart=no
 
@@ -244,7 +244,7 @@ function windowsTask(config: ResolvedServiceConfig): ServiceDescriptor {
     // env cleanly, and the .cmd also records the revision marker.
     const cmdPath = path.win32.join(config.userDataDir, `${sanitizeFileName(config.label)}.cmd`);
     const setLines = Object.entries(env)
-        .map(([k, v]) => `set "${k}=${v}"`)
+        .map(([k, v]) => `set "${k}=${cmdValue(k, v)}"`)
         .join('\r\n');
 
     // Capture the host's stdio, exactly as the launchd and systemd descriptors
@@ -263,7 +263,7 @@ function windowsTask(config: ResolvedServiceConfig): ServiceDescriptor {
         '@echo off',
         `rem ${REVISION_MARKER}: ${config.revision}`,
         setLines,
-        `"${config.runtime.nodePath}" "${config.hostScript}" 1>>"${outLog}" 2>>"${errLog}" <nul`,
+        `"${cmdValue('nodePath', config.runtime.nodePath)}" "${cmdValue('hostScript', config.hostScript)}" 1>>"${cmdValue('logDir', outLog)}" 2>>"${cmdValue('logDir', errLog)}" <nul`,
         '',
     ].join('\r\n');
 
@@ -299,14 +299,33 @@ function xml(s: string): string {
         .replace(/"/g, '&quot;');
 }
 
-/** systemd `Environment=` values: wrap in quotes if they contain whitespace. */
-function systemdEnvValue(v: string): string {
-    return /\s/.test(v) ? `"${v.replace(/"/g, '\\"')}"` : v;
+/**
+ * One value in a systemd unit, as systemd reads it back: `%` starts a specifier,
+ * and quotes, backslashes and line breaks have to be escaped inside quotes. An
+ * unescaped line break would start a new directive.
+ */
+function systemdValue(v: string): string {
+    const text = v.split('%').join('%%');
+    if (!/[\s"'\\]/.test(text)) return text;
+    const escaped = text
+        .split('\\').join('\\\\')
+        .split('"').join('\\"')
+        .split('\n').join('\\n')
+        .split('\r').join('\\r');
+    return `"${escaped}"`;
 }
 
-/** Quote a path for a systemd ExecStart token. */
-function quoteForExec(p: string): string {
-    return /\s/.test(p) ? `"${p}"` : p;
+/** An ExecStart argument. Unlike the program itself, systemd expands `$` in it. */
+function systemdArgument(p: string): string {
+    return systemdValue(p.split('$').join('$$'));
+}
+
+/** One value in the Windows launcher, where `%` expands and a line break ends the command. */
+function cmdValue(name: string, v: string): string {
+    if (/[\r\n]/.test(v)) {
+        throw new TypeError(`${name} has a line break, which the Windows launcher would run as a command.`);
+    }
+    return v.split('%').join('%%');
 }
 
 function sanitizeFileName(label: string): string {

@@ -15,9 +15,33 @@ upgrading.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-24
+
 ### Security
 
+- **Shell startup files are written to a folder only this user can use.** The
+  working-directory hook for zsh, fish and PowerShell kept its files in a
+  predictable folder under the shared temp root and did not check who owned it.
+  On a Linux machine with several users, another local user could create that
+  folder first and have commands run in your terminals. The folder is now used
+  only when it is a real folder that belongs to you and is closed to others;
+  otherwise a new one with a random name is made. If the temp root itself is
+  unsafe, the shell starts without the hook. All versions that have the hook are
+  affected on shared Linux machines. Windows and macOS give each user their own
+  temp folder. **What to do:** upgrade, then restart the terminal host.
+  Until you can, set `track_cwd` to `off`.
+- **Values in the generated service files are escaped.** In a systemd unit or
+  the Windows launcher, a `%`, quote, backslash or `$` in a path or an `env`
+  value was read as syntax, and a line break could add a directive or a command.
+  They now arrive unchanged, and the Windows launcher refuses a value with a line
+  break. Nothing to do unless you escaped such values yourself: stop doing that.
 - Patch the Vite development dependency tree for GHSA-p4f5-76q4-ffq7; dev-server only; the published package is unchanged.
+
+### Fixed
+
+- PowerShell keeps its working-directory hook when the temp folder's path has an
+  apostrophe in it, and a second user on one machine no longer gets an error when
+  opening zsh, fish or PowerShell.
 
 ### Changed
 
